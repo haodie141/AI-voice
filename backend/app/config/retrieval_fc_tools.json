@@ -1,0 +1,58 @@
+[
+    {
+        "type": "function",
+        "function": {
+            "name": "search_psychology_cases",
+            "description": "搜索心理案例库，查找与用户情况相似的案例。仅当用户明确表达心理困扰（焦虑、抑郁、压力、愤怒等）时调用。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "emotion": {
+                        "type": "string",
+                        "enum": ["焦虑", "抑郁", "压力", "愤怒", "悲伤", "孤独", "恐惧"],
+                        "description": "用户的主要情绪类型"
+                    },
+                    "keywords": {
+                        "type": "string",
+                        "description": "用户描述中的关键词，如'工作'、'学习'、'人际关系'等"
+                    }
+                },
+                "required": ["emotion"]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "check_homework",
+            "description": "查询用户的作业情况。仅当用户明确询问作业相关问题时调用，如'我有作业吗'、'作业完成了吗'。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "user_id": {
+                        "type": "string",
+                        "description": "用户ID"
+                    }
+                },
+                "required": ["user_id"]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "get_weather",
+            "description": "查询天气信息。仅当用户明确询问天气时调用。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "city": {
+                        "type": "string",
+                        "description": "城市名称"
+                    }
+                },
+                "required": ["city"]
+            }
+        }
+    }
+]

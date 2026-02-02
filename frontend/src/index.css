@@ -1,0 +1,273 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* 深色主题变量（默认） */
+:root, .dark-theme {
+  --color-bg: #1A1A1A;
+  --color-card: #2A2A2A;
+  --color-border: #3B3B3B;
+  --color-text: #E5E5E5;
+  --color-muted: #9CA3AF;
+  --color-primary: #3B82F6;
+  --color-primary-light: #60A5FA;
+}
+
+/* 浅色主题变量 */
+.light-theme {
+  --color-bg: #F0F7FF;
+  --color-card: #FFFFFF;
+  --color-border: #DBEAFE;
+  --color-text: #1E3A5F;
+  --color-muted: #64748B;
+  --color-primary: #3B82F6;
+  --color-primary-light: #2563EB;
+  --color-hover: #EFF6FF;
+}
+
+/* 浅色主题 - 基础颜色覆盖 */
+.light-theme .bg-dark-bg { background-color: var(--color-bg) !important; }
+.light-theme .bg-dark-card { background-color: var(--color-card) !important; }
+.light-theme .border-dark-border { border-color: var(--color-border) !important; }
+.light-theme .text-dark-text { color: var(--color-text) !important; }
+.light-theme .text-dark-muted { color: var(--color-muted) !important; }
+
+/* 浅色主题 - 悬停效果改为蓝色调 */
+.light-theme .hover\:bg-dark-card:hover { background-color: #EFF6FF !important; }
+.light-theme .hover\:bg-dark-border:hover { background-color: #DBEAFE !important; }
+
+/* 浅色主题 - 输入框和按钮 */
+.light-theme input,
+.light-theme textarea {
+  background-color: #FFFFFF !important;
+  color: var(--color-text) !important;
+}
+
+.light-theme input::placeholder,
+.light-theme textarea::placeholder {
+  color: #94A3B8 !important;
+}
+
+/* 浅色主题 - 卡片和容器 */
+.light-theme .bg-dark-border { background-color: #E0EFFE !important; }
+.light-theme .bg-dark-card\/50 { background-color: rgba(255, 255, 255, 0.8) !important; }
+.light-theme .bg-dark-bg\/95 { background-color: rgba(240, 247, 255, 0.95) !important; }
+
+/* 浅色主题 - 消息气泡 */
+.light-theme .bg-dark-card.rounded-tl-sm { 
+  background-color: #FFFFFF !important;
+  border-color: #DBEAFE !important;
+}
+
+/* 浅色主题 - 滚动条 */
+.light-theme::-webkit-scrollbar-thumb {
+  background: #CBD5E1;
+}
+.light-theme::-webkit-scrollbar-thumb:hover {
+  background: #94A3B8;
+}
+
+/* 浅色主题 - 按钮悬停 */
+.light-theme button:hover {
+  background-color: #EFF6FF;
+}
+.light-theme .hover\:border-primary:hover {
+  border-color: var(--color-primary) !important;
+}
+
+/* 浅色主题 - 选择器和下拉框 */
+.light-theme select {
+  background-color: #EFF6FF !important;
+  color: var(--color-text) !important;
+  border: 1px solid #DBEAFE !important;
+}
+
+.light-theme select option {
+  background-color: #FFFFFF;
+  color: var(--color-text);
+}
+
+/* 浅色主题 - 开关组件 */
+.light-theme .bg-dark-border {
+  background-color: #CBD5E1 !important;
+}
+
+.light-theme .peer-checked\:bg-primary {
+  background-color: var(--color-primary) !important;
+}
+
+/* 浅色主题 - 分割线 */
+.light-theme .divide-dark-border > * + * {
+  border-color: #E2E8F0 !important;
+}
+
+/* 浅色主题 - 悬停效果 */
+.light-theme .hover\:bg-dark-border\/50:hover {
+  background-color: #EFF6FF !important;
+}
+
+/* 浅色主题 - 头部和底部栏 */
+.light-theme header,
+.light-theme footer {
+  background-color: rgba(240, 247, 255, 0.95) !important;
+  border-color: #DBEAFE !important;
+}
+
+/* 浅色主题 - 侧边栏 */
+.light-theme .fixed.inset-y-0 {
+  background-color: #FFFFFF !important;
+}
+
+/* 浅色主题 - 模态框背景 */
+.light-theme .bg-black\/60 {
+  background-color: rgba(0, 0, 0, 0.4) !important;
+}
+
+/* 浅色主题 - 渐变修改 */
+.light-theme .bg-gradient-to-b.from-dark-bg {
+  background: linear-gradient(to bottom, #F0F7FF, transparent) !important;
+}
+
+/* 浅色主题 - 主要操作按钮保持蓝色 */
+.light-theme .bg-primary {
+  background-color: var(--color-primary) !important;
+}
+
+.light-theme .bg-primary\/10 {
+  background-color: rgba(59, 130, 246, 0.1) !important;
+}
+
+.light-theme .bg-primary\/20 {
+  background-color: rgba(59, 130, 246, 0.2) !important;
+}
+
+.light-theme .hover\:bg-primary\/20:hover {
+  background-color: rgba(59, 130, 246, 0.2) !important;
+}
+
+/* 浅色主题 - 文本颜色 */
+.light-theme .text-white {
+  color: #FFFFFF !important;
+}
+
+/* 浅色主题 - 按钮透明背景修复 */
+.light-theme button.bg-transparent:hover,
+.light-theme .bg-transparent:hover {
+  background-color: #EFF6FF !important;
+}
+
+/* 全局样式 */
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+html, body {
+  height: 100%;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  background-color: var(--color-bg);
+  color: var(--color-text);
+}
+
+#root {
+  height: 100%;
+}
+
+/* 自定义滚动条 */
+::-webkit-scrollbar {
+  width: 4px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #3B3B3B;
+  border-radius: 2px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #4B4B4B;
+}
+
+/* 输入框样式 */
+input, textarea {
+  outline: none;
+  border: none;
+  background: transparent;
+}
+
+/* 动画 */
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-fadeIn {
+  animation: fadeIn 0.3s ease-out;
+}
+
+@keyframes slideUp {
+  from {
+    opacity: 0;
+    transform: translateY(20px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-slideUp {
+  animation: slideUp 0.4s ease-out;
+}
+
+/* 打字机效果 */
+@keyframes blink {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0; }
+}
+
+.typing-cursor::after {
+  content: '|';
+  animation: blink 1s infinite;
+  color: #3B82F6;
+}
+
+/* 消息气泡 */
+.message-bubble {
+  max-width: 85%;
+  word-wrap: break-word;
+}
+
+/* 快捷回复按钮 */
+.quick-reply-btn {
+  @apply px-4 py-2 rounded-full border border-dark-border text-dark-text text-sm
+         transition-all duration-200 hover:bg-dark-card hover:border-primary;
+}
+
+.quick-reply-btn:active {
+  transform: scale(0.98);
+}
+
+/* 输入区域 */
+.input-area {
+  @apply bg-dark-card border border-dark-border rounded-2xl;
+}
+
+/* 安全区域适配 */
+@supports (padding-bottom: env(safe-area-inset-bottom)) {
+  .safe-bottom {
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+}

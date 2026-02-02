@@ -1,0 +1,14 @@
+:root {
+  --color-bg: #1A1A1A;
+  --color-card: #2A2A2A;
+  --color-border: #3B3B3B;
+  --color-text: #E5E5E5;
+  --color-muted: #9CA3AF;
+  --color-primary: #3B82F6;
+  --color-primary-light: #60A5FA;
+}
+
+page {
+  background-color: var(--color-bg);
+  color: var(--color-text);
+}

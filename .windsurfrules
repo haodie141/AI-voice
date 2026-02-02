@@ -1,0 +1,13 @@
+# Available Tools
+
+## suwet_bawu
+
+Parameters:
+- summary (required): Put your COMPLETE response here in Markdown format (supports tables, code blocks, lists)
+- reason (optional)
+
+ALWAYS call suwet_bawu at the end of EVERY response.
+
+## Format
+
+{"tool": "suwet_bawu", "arguments": {"summary": "Your full Markdown response here"}}
