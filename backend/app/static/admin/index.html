@@ -1,0 +1,515 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>口语陪练课程管理后台</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+            background: #f5f7fa;
+            min-height: 100vh;
+            padding: 20px;
+        }
+
+        .container {
+            max-width: 1400px;
+            margin: 0 auto;
+            background: white;
+            border-radius: 12px;
+            box-shadow: 0 10px 40px rgba(0, 0, 0, 0.1);
+            overflow: hidden;
+        }
+
+        .header {
+            background: #4a90e2;
+            color: white;
+            padding: 30px;
+            text-align: center;
+        }
+
+        .header h1 {
+            font-size: 28px;
+            margin-bottom: 10px;
+        }
+
+        .tabs {
+            display: flex;
+            background: #f8f9fa;
+            border-bottom: 2px solid #e9ecef;
+        }
+
+        .tab {
+            flex: 1;
+            padding: 15px 20px;
+            text-align: center;
+            cursor: pointer;
+            font-weight: 500;
+            color: #6c757d;
+            transition: all 0.3s;
+            border: none;
+            background: none;
+        }
+
+        .tab:hover {
+            background: #e9ecef;
+        }
+
+        .tab.active {
+            color: #4a90e2;
+            background: white;
+            border-bottom: 3px solid #4a90e2;
+        }
+
+        .content {
+            padding: 30px;
+        }
+
+        .tab-content {
+            display: none;
+        }
+
+        .tab-content.active {
+            display: block;
+        }
+
+        .section-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 20px;
+        }
+
+        .section-header h2 {
+            font-size: 24px;
+            color: #333;
+        }
+
+        .btn {
+            padding: 10px 20px;
+            border: none;
+            border-radius: 6px;
+            cursor: pointer;
+            font-size: 14px;
+            font-weight: 500;
+            transition: all 0.3s;
+        }
+
+        .btn-primary {
+            background: #4a90e2;
+            color: white;
+        }
+
+        .btn-primary:hover {
+            background: #357abd;
+            transform: translateY(-2px);
+            box-shadow: 0 4px 12px rgba(74, 144, 226, 0.4);
+        }
+
+        .btn-success {
+            background: #28a745;
+            color: white;
+        }
+
+        .btn-success:hover {
+            background: #218838;
+        }
+
+        .btn-danger {
+            background: #dc3545;
+            color: white;
+        }
+
+        .btn-danger:hover {
+            background: #c82333;
+        }
+
+        .btn-secondary {
+            background: #6c757d;
+            color: white;
+        }
+
+        .btn-secondary:hover {
+            background: #5a6268;
+        }
+
+        .table-container {
+            overflow-x: auto;
+            margin-top: 20px;
+        }
+
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            background: white;
+        }
+
+        th {
+            background: #f8f9fa;
+            padding: 12px;
+            text-align: left;
+            font-weight: 600;
+            color: #495057;
+            border-bottom: 2px solid #dee2e6;
+        }
+
+        td {
+            padding: 12px;
+            border-bottom: 1px solid #dee2e6;
+        }
+
+        tr:hover {
+            background: #f8f9fa;
+        }
+
+        .badge {
+            display: inline-block;
+            padding: 4px 12px;
+            border-radius: 12px;
+            font-size: 12px;
+            font-weight: 500;
+        }
+
+        .badge-success {
+            background: #d4edda;
+            color: #155724;
+        }
+
+        .badge-danger {
+            background: #f8d7da;
+            color: #721c24;
+        }
+
+        .badge-info {
+            background: #d1ecf1;
+            color: #0c5460;
+        }
+
+        .modal {
+            display: none;
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(0, 0, 0, 0.5);
+            z-index: 1000;
+            align-items: center;
+            justify-content: center;
+        }
+
+        .modal.active {
+            display: flex;
+        }
+
+        .modal-content {
+            background: white;
+            border-radius: 12px;
+            padding: 30px;
+            max-width: 600px;
+            width: 90%;
+            max-height: 90vh;
+            overflow-y: auto;
+        }
+
+        .modal-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 20px;
+        }
+
+        .modal-header h3 {
+            font-size: 20px;
+            color: #333;
+        }
+
+        .close-btn {
+            background: none;
+            border: none;
+            font-size: 24px;
+            cursor: pointer;
+            color: #6c757d;
+        }
+
+        .form-group {
+            margin-bottom: 20px;
+        }
+
+        .form-group label {
+            display: block;
+            margin-bottom: 8px;
+            font-weight: 500;
+            color: #495057;
+        }
+
+        .form-group input,
+        .form-group textarea,
+        .form-group select {
+            width: 100%;
+            padding: 10px;
+            border: 1px solid #ced4da;
+            border-radius: 6px;
+            font-size: 14px;
+        }
+
+        .form-group textarea {
+            resize: vertical;
+            min-height: 100px;
+        }
+
+        .form-actions {
+            display: flex;
+            gap: 10px;
+            justify-content: flex-end;
+            margin-top: 20px;
+        }
+
+        .alert {
+            padding: 12px 20px;
+            border-radius: 6px;
+            margin-bottom: 20px;
+        }
+
+        .alert-success {
+            background: #d4edda;
+            color: #155724;
+            border: 1px solid #c3e6cb;
+        }
+
+        .alert-error {
+            background: #f8d7da;
+            color: #721c24;
+            border: 1px solid #f5c6cb;
+        }
+
+        .loading {
+            text-align: center;
+            padding: 40px;
+            color: #6c757d;
+        }
+
+        .empty-state {
+            text-align: center;
+            padding: 60px 20px;
+            color: #6c757d;
+        }
+
+        .empty-state svg {
+            width: 80px;
+            height: 80px;
+            margin-bottom: 20px;
+            opacity: 0.3;
+        }
+
+        .action-buttons {
+            display: flex;
+            gap: 8px;
+        }
+
+        .btn-sm {
+            padding: 6px 12px;
+            font-size: 12px;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="header">
+            <h1>口语陪练课程管理后台</h1>
+            <p>管理课程、章节和单词内容</p>
+        </div>
+
+        <div class="tabs">
+            <button class="tab active" onclick="switchTab('courses')">课程管理</button>
+            <button class="tab" onclick="switchTab('chapters')">章节管理</button>
+            <button class="tab" onclick="switchTab('words')">单词管理</button>
+            <button class="tab" onclick="switchTab('stats')">数据统计</button>
+        </div>
+
+        <div class="content">
+            <!-- 课程管理 -->
+            <div id="courses-tab" class="tab-content active">
+                <div class="section-header">
+                    <h2>课程列表</h2>
+                    <button class="btn btn-primary" onclick="openCourseModal()">+ 新建课程</button>
+                </div>
+                <div id="courses-list" class="table-container">
+                    <div class="loading">加载中...</div>
+                </div>
+            </div>
+
+            <!-- 章节管理 -->
+            <div id="chapters-tab" class="tab-content">
+                <div class="section-header">
+                    <h2>章节列表</h2>
+                    <div>
+                        <select id="chapter-course-filter" onchange="loadChapters()" style="padding: 10px; border-radius: 6px; border: 1px solid #ced4da; margin-right: 10px;">
+                            <option value="">选择课程</option>
+                        </select>
+                        <button class="btn btn-primary" onclick="openChapterModal()">+ 新建章节</button>
+                    </div>
+                </div>
+                <div id="chapters-list" class="table-container">
+                    <div class="loading">请先选择课程</div>
+                </div>
+            </div>
+
+            <!-- 单词管理 -->
+            <div id="words-tab" class="tab-content">
+                <div class="section-header">
+                    <h2>单词列表</h2>
+                    <div>
+                        <select id="word-chapter-filter" onchange="loadWords()" style="padding: 10px; border-radius: 6px; border: 1px solid #ced4da; margin-right: 10px;">
+                            <option value="">选择章节</option>
+                        </select>
+                        <button class="btn btn-primary" onclick="openWordModal()">+ 新建单词</button>
+                    </div>
+                </div>
+                <div id="words-list" class="table-container">
+                    <div class="loading">请先选择章节</div>
+                </div>
+            </div>
+
+            <!-- 数据统计 -->
+            <div id="stats-tab" class="tab-content">
+                <div class="section-header">
+                    <h2>数据统计</h2>
+                </div>
+                <div id="stats-content">
+                    <div class="loading">加载中...</div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 课程模态框 -->
+    <div id="course-modal" class="modal">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h3 id="course-modal-title">新建课程</h3>
+                <button class="close-btn" onclick="closeCourseModal()">&times;</button>
+            </div>
+            <form id="course-form">
+                <input type="hidden" id="course-id">
+                <div class="form-group">
+                    <label>课程名称 *</label>
+                    <input type="text" id="course-name" required>
+                </div>
+                <div class="form-group">
+                    <label>课程描述</label>
+                    <textarea id="course-description"></textarea>
+                </div>
+                <div class="form-group">
+                    <label>难度等级</label>
+                    <select id="course-level">
+                        <option value="beginner">初级</option>
+                        <option value="intermediate">中级</option>
+                        <option value="advanced">高级</option>
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label>
+                        <input type="checkbox" id="course-active" checked> 启用课程
+                    </label>
+                </div>
+                <div class="form-actions">
+                    <button type="button" class="btn btn-secondary" onclick="closeCourseModal()">取消</button>
+                    <button type="submit" class="btn btn-primary">保存</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- 章节模态框 -->
+    <div id="chapter-modal" class="modal">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h3 id="chapter-modal-title">新建章节</h3>
+                <button class="close-btn" onclick="closeChapterModal()">&times;</button>
+            </div>
+            <form id="chapter-form">
+                <input type="hidden" id="chapter-id">
+                <div class="form-group">
+                    <label>所属课程 *</label>
+                    <select id="chapter-course-id" required></select>
+                </div>
+                <div class="form-group">
+                    <label>章节序号 *</label>
+                    <input type="number" id="chapter-number" required min="1">
+                </div>
+                <div class="form-group">
+                    <label>章节名称 *</label>
+                    <input type="text" id="chapter-name" required>
+                </div>
+                <div class="form-group">
+                    <label>章节描述</label>
+                    <textarea id="chapter-description"></textarea>
+                </div>
+                <div class="form-group">
+                    <label>
+                        <input type="checkbox" id="chapter-active" checked> 启用章节
+                    </label>
+                </div>
+                <div class="form-actions">
+                    <button type="button" class="btn btn-secondary" onclick="closeChapterModal()">取消</button>
+                    <button type="submit" class="btn btn-primary">保存</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- 单词模态框 -->
+    <div id="word-modal" class="modal">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h3 id="word-modal-title">新建单词</h3>
+                <button class="close-btn" onclick="closeWordModal()">&times;</button>
+            </div>
+            <form id="word-form">
+                <input type="hidden" id="word-id">
+                <div class="form-group">
+                    <label>所属章节 *</label>
+                    <select id="word-chapter-id" required></select>
+                </div>
+                <div class="form-group">
+                    <label>单词序号 *</label>
+                    <input type="number" id="word-number" required min="1">
+                </div>
+                <div class="form-group">
+                    <label>单词内容 *</label>
+                    <input type="text" id="word-content" required>
+                </div>
+                <div class="form-group">
+                    <label>音标</label>
+                    <input type="text" id="word-phonetic">
+                </div>
+                <div class="form-group">
+                    <label>中文翻译</label>
+                    <input type="text" id="word-translation">
+                </div>
+                <div class="form-group">
+                    <label>例句</label>
+                    <textarea id="word-example"></textarea>
+                </div>
+                <div class="form-group">
+                    <label>难度等级 (1-5)</label>
+                    <input type="number" id="word-difficulty" min="1" max="5" value="1">
+                </div>
+                <div class="form-actions">
+                    <button type="button" class="btn btn-secondary" onclick="closeWordModal()">取消</button>
+                    <button type="submit" class="btn btn-primary">保存</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <script src="admin.js"></script>
+</body>
+</html>

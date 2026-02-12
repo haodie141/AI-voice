@@ -10,10 +10,11 @@ from app.routers import memory
 from app.routers import volc_rtc_ai
 from app.routers import function_calling
 from app.routers import volc_function_calling
-from app.routers import oral_eval
-from app.routers import oral_eval_stream
+# from app.routers import oral_eval  # 已禁用 - 不再使用语音评测
+# from app.routers import oral_eval_stream  # 已禁用 - 不再使用语音评测
+from app.routers import oral_eval_stub  # 存根路由，避免前端 404
 from app.routers import oral_course
-from app.routers import oral_admin
+from app.routers import oral_admin_api
 from app.config import settings
 
 from app.database import async_session
@@ -97,13 +98,19 @@ app.include_router(memory.router)
 app.include_router(volc_rtc_ai.router)
 app.include_router(function_calling.router)
 app.include_router(volc_function_calling.router)
-app.include_router(oral_eval.router)
-app.include_router(oral_eval_stream.router)
+# app.include_router(oral_eval.router)  # 已禁用 - 不再使用语音评测
+# app.include_router(oral_eval_stream.router)  # 已禁用 - 不再使用语音评测
+app.include_router(oral_eval_stub.router)  # 存根路由，避免前端 404
 app.include_router(oral_course.router)
-app.include_router(oral_admin.router)
+app.include_router(oral_admin_api.router)
 
 # 挂载静态文件目录（音频文件）
 app.mount("/api/voice/audio", StaticFiles(directory=AUDIO_TEMP_DIR), name="audio")
+
+# 挂载静态文件目录（管理后台）
+STATIC_DIR = os.path.join(os.path.dirname(__file__), "static")
+os.makedirs(STATIC_DIR, exist_ok=True)
+app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 @app.get("/")
 async def root():

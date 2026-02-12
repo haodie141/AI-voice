@@ -102,6 +102,10 @@ let trtcCloud = null
 let trtcTaskId = null
 let trtcUserId = ''
 let trtcRoomId = ''
+
+// 字幕累积相关变量
+let currentRoundId = null
+let accumulatedTranscript = ''
 let trtcSessionId = ''
 
 const TRTC_BOT_USER_ID = 'user_bot'
@@ -1014,11 +1018,25 @@ function onWsMessage(msg) {
   }
   if (msg.type === 'transcript') {
     if (msg.generation_id && chatStore.activeGenerationId && msg.generation_id !== chatStore.activeGenerationId) return
-    chatStore.setTranscript(msg.text)
+    
+    // 累积同一轮对话的多个 Transcript 事件
+    const roundId = msg.roundId || msg.round_id
+    if (roundId !== currentRoundId) {
+      // 新一轮对话,重置累积内容
+      currentRoundId = roundId
+      accumulatedTranscript = msg.text || ''
+    } else {
+      // 同一轮对话,追加内容
+      if (msg.text) {
+        accumulatedTranscript += msg.text
+      }
+    }
+    
+    chatStore.setTranscript(accumulatedTranscript)
     chatStore.resetAiText()
     // 实时同步语音识别出的用户文本到主聊天列表
-    if (msg.text && msg.text !== '开始处理音频流...') {
-       chatStore.updateLastUserMessage(msg.text)
+    if (accumulatedTranscript && accumulatedTranscript !== '开始处理音频流...') {
+       chatStore.updateLastUserMessage(accumulatedTranscript)
     }
     return
   }

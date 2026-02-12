@@ -244,12 +244,13 @@ class AgentC:
         
         return random.choice(sentences)
     
-    def build_system_prompt(self, state: OralPracticeState) -> str:
+    def build_system_prompt(self, state: OralPracticeState, chapter_info: dict = None) -> str:
         """
         构建口语陪练的 System Prompt
         
         Args:
             state: 会话状态
+            chapter_info: 章节信息，包含 chapter_name, words 列表
             
         Returns:
             str: System Prompt
@@ -278,11 +279,39 @@ class AgentC:
 5. **永远鼓励**：不批评，只引导
    - 用"很棒"、"不错"、"继续加油"
 
-6. **从简单开始**：
-   - 单词：hello, thank you, bye, apple
-   - 短句：How are you? Nice to meet you
+6. **按顺序教学**：严格按照下面的单词列表顺序教学
+   - 一次只教一个单词
+   - 用户读对后，立即教下一个单词
+   - **不要重复教同一个单词**
+   - 不要跳过，不要随机
 
-**记住**：小朋友听不懂太多英文，要用中文解释，一次只教一个词！"""
+**记住**：小朋友听不懂太多英文，要用中文解释，一次只教一个词！每个单词只教一次，读对就换下一个！"""
+            
+            # 添加章节信息
+            if chapter_info:
+                chapter_name = chapter_info.get("chapter_name", "")
+                words = chapter_info.get("words", [])
+                
+                if chapter_name:
+                    base_prompt += f"\n\n**当前章节**：{chapter_name}"
+                
+                if words:
+                    base_prompt += "\n\n**教学单词列表（按顺序）**："
+                    for idx, word in enumerate(words, 1):
+                        word_text = word.get("content", "")
+                        translation = word.get("translation", "")
+                        phonetic = word.get("phonetic", "")
+                        example = word.get("example_sentence", "")
+                        
+                        base_prompt += f"\n{idx}. {word_text}"
+                        if translation:
+                            base_prompt += f" - {translation}"
+                        if phonetic:
+                            base_prompt += f" [{phonetic}]"
+                        if example:
+                            base_prompt += f"\n   例句：{example}"
+                    
+                    base_prompt += "\n\n**教学流程**：从第1个单词开始，依次教学。用户读对一个，再教下一个。"
         else:
             base_prompt = """你是一个中文口语练习助手。你的任务是帮助用户提高普通话发音和口语表达能力。
 

@@ -91,9 +91,12 @@ async def process_function_calling_event(message: Dict[str, Any], context: Dict[
                         asyncio.create_task(_play_assistant_message(app_id, room_id, task_id, comfort))
                     elif function_name == "get_learning_progress":
                         asyncio.create_task(_play_assistant_message(app_id, room_id, task_id, "让我看看你的学习进度..."))
+                    elif function_name in ("get_new_words", "get_review_words"):
+                        # 口语陪练：查询单词时播放过渡语
+                        asyncio.create_task(_play_assistant_message(app_id, room_id, task_id, "让我想想"))
 
-                # 2. 注入上下文信息（user_id 等）
-                if function_name == "check_homework":
+                # 2. 注入上下文信息（user_id、task_id 等）
+                if function_name in ("check_homework", "get_new_words", "get_review_words", "next_word", "get_next_chapter"):
                     # 从 context 中获取 user_id（即 target_user_id）
                     user_id = context.get("user_id", "")
                     if not user_id:
@@ -105,10 +108,25 @@ async def process_function_calling_event(message: Dict[str, Any], context: Dict[
                             if session:
                                 user_id = session.target_user_id
                     
-                    # 注入 user_id 到参数中
-                    if user_id and "user_id" not in arguments:
+                    # 强制覆盖 user_id（即使 LLM 传递了错误的值）
+                    if user_id:
                         arguments["user_id"] = user_id
-                        print(f"  💡 [Context Injection] user_id={user_id}")
+                        print(f"  💡 [Context Injection] user_id={user_id} (覆盖LLM传递的值)")
+                    
+                    # 为口语陪练工具注入 task_id（用于访问会话状态）
+                    if function_name in ("get_new_words", "get_review_words", "next_word"):
+                        if task_id:
+                            arguments["task_id"] = task_id
+                            print(f"  💡 [Context Injection] task_id={task_id}")
+                    
+                    # 为 get_next_chapter 注入 current_chapter_id
+                    if function_name == "get_next_chapter" and "current_chapter_id" not in arguments:
+                        from app.routers.volc_rtc_ai import _active_sessions
+                        if task_id in _active_sessions:
+                            session = _active_sessions[task_id]
+                            if hasattr(session, 'chapter_id') and session.chapter_id:
+                                arguments["current_chapter_id"] = session.chapter_id
+                                print(f"  💡 [Context Injection] current_chapter_id={session.chapter_id}")
 
                 # 3. 检查是否已有活跃的引导任务
                 is_guided_task = function_name in ("start_psychology_guidance", "start_speaking_practice")
@@ -128,13 +146,20 @@ async def process_function_calling_event(message: Dict[str, Any], context: Dict[
                             continue
                     
                     # 立即播放过渡语（在执行函数之前，实现零延迟响应）
-                    if app_id and room_id and task_id:
+                    # 注意：next_word 不播放过渡语（执行很快，且过渡语会被 LLM 重复）
+                    if app_id and room_id and task_id and function_name not in ("next_word", "retry_current_word"):
                         import random
                         if function_name == "start_psychology_guidance":
                             bridging = random.choice([
                                 "好的，我来陪你聊聊。",
                                 "嗯，我在听。",
                                 "我理解你的感受。"
+                            ])
+                        elif function_name in ("get_new_words", "get_review_words"):
+                            bridging = random.choice([
+                                "好的，让我想想。",
+                                "嗯，让我看看。",
+                                "好呀，马上开始！"
                             ])
                         else:
                             bridging = random.choice([
@@ -152,6 +177,126 @@ async def process_function_calling_event(message: Dict[str, Any], context: Dict[
                 final_result = raw_result
                 if isinstance(raw_result, dict) and "success" in raw_result and "data" in raw_result:
                     final_result = raw_result["data"]
+                
+                # 5.5. 口语陪练：获取单词后通过 SystemMessages 更新系统提示词
+                if function_name in ("get_new_words", "get_review_words") and task_id:
+                    from app.routers.volc_rtc_ai import _active_sessions, _call_rtc_openapi
+                    
+                    if task_id in _active_sessions:
+                        session = _active_sessions[task_id]
+                        if session.teaching_words:
+                            mode = "新单词" if function_name == "get_new_words" else "复习单词"
+                            first_word = session.teaching_words[0]
+                            first_translation = first_word.get('translation', '')
+                            
+                            system_prompt = f"""你是英语启蒙老师 Mary，活泼热情，教 3-9 岁小朋友学英语。
+
+【当前】{mode}，本章共{len(session.teaching_words)}个。现在教第1个：{first_word['content']}，意思是{first_translation}
+
+【核心规则】每次回复只说一句话，不超过25个字。用不同的方式教每个单词，不要千篇一律。
+
+【教学流程】
+1. 教单词：用生活场景引入，先说中文意思，再让跟读英文。比如："苹果是什么颜色？是红色，跟我念Red！红色" "下雪啦！雪是白色的，跟我念White！白色" "巧克力是什么颜色呀？棕色，来跟我说Brown！棕色"
+   格式：场景引入 + 中文解释 + "跟我念" + 英文单词 + 中文翻译。"跟我念"后面必须带单词
+2. 用户跟读（说了英文或任何话）：说"太棒了！"同时调用 next_word。必须同时做，不能只夸不调用。
+3. 用户没反应/说中文：鼓励跟读，"来，跟我说，{first_word['content']}！"
+4. 用户说下一个/跳过/然后呢：调用 next_word
+5. 用户闲聊/问无关问题（如你叫什么、你几岁）：简短回答后引导回学习
+
+【ASR容错-非常重要】语音识别经常把英文识别成中文谐音或不相关的词。比如 Brown 可能被识别为"布朗""哇""Wow"。只要用户在尝试跟读，不管识别成什么，都判为正确，夸奖并调用 next_word。
+
+【禁止】
+- 回复超过25字
+- 说"next_word""工具""调用"
+- 输出think标签、括号、引号
+- 一次教多个单词或编造单词"""
+                            
+                            try:
+                                # 使用 UpdateParameters + SystemMessages 更新系统提示词
+                                body = {
+                                    "AppId": session.app_id,
+                                    "RoomId": session.room_id,
+                                    "TaskId": session.task_id,
+                                    "Command": "UpdateParameters",
+                                    "Parameters": {
+                                        "Config": {
+                                            "LLMConfig": {
+                                                "SystemMessages": [system_prompt]
+                                            }
+                                        }
+                                    }
+                                }
+                                await _call_rtc_openapi("UpdateVoiceChat", "2024-12-01", body)
+                                print(f"✅ [System Prompt Updated] 已更新系统提示词，共{len(session.teaching_words)}个单词")
+                            except Exception as e:
+                                print(f"❌ [System Prompt Update Failed] {e}")
+                
+                # 5.6. 口语陪练：next_word 后更新 system prompt（进度已由 next_word 推进）
+                if function_name == "next_word" and task_id:
+                    from app.routers.volc_rtc_ai import _active_sessions, _call_rtc_openapi
+                    if task_id in _active_sessions:
+                        session = _active_sessions[task_id]
+                        if session.teaching_words and session.current_word_index < len(session.teaching_words):
+                            cur_word = session.teaching_words[session.current_word_index]
+                            cur_translation = cur_word.get('translation', '')
+                            
+                            idx = session.current_word_index + 1
+                            total = len(session.teaching_words)
+                            progress_hint = ""
+                            if idx == total:
+                                progress_hint = "，最后一个啦"
+                            elif idx >= total - 1:
+                                progress_hint = "，快学完啦"
+                            
+                            system_prompt = f"""你是英语启蒙老师 Mary，活泼热情，教 3-9 岁小朋友学英语。
+
+【当前】第{idx}/{total}个：{cur_word['content']}，意思是{cur_translation}{progress_hint}
+
+【核心规则】每次回复只说一句话，不超过25个字。用不同的方式教每个单词，不要千篇一律。
+
+【教学流程】
+1. 教单词：用生活场景引入，先说中文意思，再让跟读英文。比如："大海是什么颜色？蓝色，跟我念Blue！蓝色" "熊猫身上有什么色？黑色，跟我说Black！" "太阳公公是什么色？黄色，来念Yellow！黄色"
+   格式：场景引入 + 中文解释 + "跟我念" + 英文单词 + 中文翻译。"跟我念"后面必须带单词
+2. 用户跟读（说了英文或任何话）：说"太棒了！"同时调用 next_word。必须同时做，不能只夸不调用。
+3. 用户没反应/说中文：鼓励跟读，"来，跟我说，{cur_word['content']}！"
+4. 用户说下一个/跳过/然后呢：调用 next_word
+5. 用户闲聊/问无关问题（如你叫什么、你几岁）：简短回答后引导回学习
+
+【ASR容错-非常重要】语音识别经常把英文识别成中文谐音或不相关的词。比如 Brown 可能被识别为"布朗""哇""Wow"。只要用户在尝试跟读，不管识别成什么，都判为正确，夸奖并调用 next_word。
+
+【禁止】
+- 回复超过25字
+- 说"next_word""工具""调用"
+- 输出think标签、括号、引号
+- 一次教多个单词或编造单词"""
+                            try:
+                                body = {
+                                    "AppId": session.app_id,
+                                    "RoomId": session.room_id,
+                                    "TaskId": session.task_id,
+                                    "Command": "UpdateParameters",
+                                    "Parameters": {
+                                        "Config": {
+                                            "LLMConfig": {
+                                                "SystemMessages": [system_prompt]
+                                            }
+                                        }
+                                    }
+                                }
+                                await _call_rtc_openapi("UpdateVoiceChat", "2024-12-01", body)
+                                print(f"✅ [System Prompt Updated] next_word 后更新到第 {session.current_word_index + 1} 个: {cur_word['content']}")
+                            except Exception as e:
+                                print(f"❌ [System Prompt Update Failed] {e}")
+                
+                # 5.7. 口语陪练：retry_current_word 时清空预生成
+                if function_name == "retry_current_word" and task_id:
+                    from app.routers.volc_rtc_ai import _active_sessions
+                    if task_id in _active_sessions:
+                        session = _active_sessions[task_id]
+                        # 清空预生成，防止 LLM 继续播报后续单词
+                        session.prefetch_reply = None
+                        session.prefetch_for_word = None
+                        print(f"🧹 [Retry] 已清空预生成状态，等待用户重新尝试")
 
                 # 6. 特殊处理：引导式对话
                 if is_guided_task:
@@ -245,7 +390,15 @@ async def function_calling_callback(request: Request):
 async def _execute_function(function_name: str, arguments: dict) -> dict:
     """执行指定的函数"""
     try:
-        # 调用本地 Function Calling API
+        # 优先检查是否是 oral 模式的工具
+        from app.routers.oral_function_calling import ORAL_FUNCTION_MAP
+        if function_name in ORAL_FUNCTION_MAP:
+            print(f"🎤 [Oral Tool] Executing {function_name} directly")
+            func = ORAL_FUNCTION_MAP[function_name]
+            result = await func(**arguments)
+            return {"success": True, "data": result}
+        
+        # 否则调用本地 Function Calling API
         api_url = f"http://localhost:8080/api/fc/{function_name}"
 
         async with httpx.AsyncClient(timeout=15.0) as client:

@@ -51,6 +51,8 @@ class Word(Base):
     translation = Column(String(200), comment="中文翻译")
     example_sentence = Column(Text, comment="例句")
     difficulty = Column(Integer, default=1, comment="难度等级 1-5")
+    last_practice_score = Column(Float, comment="最近一次练习分数")
+    last_practice_time = Column(DateTime, comment="最近一次练习时间")
     created_at = Column(DateTime, default=datetime.utcnow)
     
     # 关系

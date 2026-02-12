@@ -83,7 +83,14 @@ class UnisoundEvalClient:
     """云知声口语评测客户端"""
     
     def __init__(self):
-        self.appkey = settings.UNISOUND_APPKEY
+        # 云知声 FAQ：appkey 传参时需要用 appkey@secret 格式
+        # 否则 API 返回 HTTP 200 但 score=0（认证不完整）
+        appkey = settings.UNISOUND_APPKEY
+        secret = settings.UNISOUND_APPSECRET
+        if secret:
+            self.appkey = f"{appkey}@{secret}"
+        else:
+            self.appkey = appkey
         self.en_url = settings.UNISOUND_EN_EVAL_URL
         self.cn_url = settings.UNISOUND_CN_EVAL_URL
     
@@ -116,6 +123,51 @@ class UnisoundEvalClient:
             device_id=device_id,
             engine_type=None  # 英语不需要指定
         )
+
+    async def evaluate_english_pcm(
+        self,
+        pcm_data: bytes,
+        text: str,
+        sample_rate: int = 16000,
+        mode: str = "A",
+        device_id: str = "user"
+    ) -> EvalResult:
+        """
+        英语口语评测（直接接收 PCM 数据）
+        
+        Args:
+            pcm_data: 原始 PCM 数据 (16bit mono)
+            text: 参考文本
+            sample_rate: 采样率
+            mode: 评测模式 (A=单词, B=句子, C=段落)
+            device_id: 用户设备 ID
+        """
+        # 云知声文档：wav和pcm请求地址的后缀均为 pcm
+        # PCM 需要加 WAV 头（包含采样率等元信息），否则云知声无法解码
+        wav_data = self._pcm_to_wav(pcm_data, sample_rate)
+        return await self._evaluate(
+            url=f"{self.en_url}/pcm",
+            audio_data=wav_data,
+            text=text,
+            mode=mode,
+            device_id=device_id,
+            engine_type=None,
+            is_pcm=True,
+            content_type="audio/wav"
+        )
+
+    @staticmethod
+    def _pcm_to_wav(pcm_data: bytes, sample_rate: int = 16000, channels: int = 1, bits: int = 16) -> bytes:
+        """给 PCM 数据加上 WAV 头"""
+        import struct
+        data_size = len(pcm_data)
+        byte_rate = sample_rate * channels * bits // 8
+        block_align = channels * bits // 8
+        header = struct.pack('<4sI4s4sIHHIIHH4sI',
+            b'RIFF', 36 + data_size, b'WAVE',
+            b'fmt ', 16, 1, channels, sample_rate, byte_rate, block_align, bits,
+            b'data', data_size)
+        return header + pcm_data
     
     async def evaluate_chinese(
         self,
@@ -154,44 +206,51 @@ class UnisoundEvalClient:
         text: str,
         mode: str,
         device_id: str,
-        engine_type: Optional[str] = None
+        engine_type: Optional[str] = None,
+        is_pcm: bool = False,
+        content_type: str = "audio/wav"
     ) -> EvalResult:
         """执行评测请求"""
         session_id = str(uuid.uuid4())
         
-        # 音频格式转换：M4A/AAC -> WAV (16kHz 单声道)
-        try:
-            print(f"🔄 [Unisound] Converting audio format to WAV (16kHz mono)")
-            print(f"🔄 [Unisound] Original audio size: {len(audio_data)} bytes")
-            
-            # 使用 pydub 转换音频格式
-            audio = AudioSegment.from_file(io.BytesIO(audio_data), format="m4a")
-            
-            # 打印原始音频信息
-            print(f"🔍 [Unisound] Original audio info:")
-            print(f"   - Duration: {len(audio)}ms")
-            print(f"   - Frame rate: {audio.frame_rate}Hz")
-            print(f"   - Channels: {audio.channels}")
-            print(f"   - Sample width: {audio.sample_width} bytes")
-            
-            # 转换为 16kHz 单声道 16-bit PCM
-            audio = audio.set_frame_rate(16000).set_channels(1).set_sample_width(2)
-            
-            # 导出为 WAV 格式（PCM 编码）
-            wav_buffer = io.BytesIO()
-            audio.export(wav_buffer, format="wav", parameters=["-acodec", "pcm_s16le"])
-            audio_data = wav_buffer.getvalue()
-            
-            print(f"✅ [Unisound] Converted audio info:")
-            print(f"   - Size: {len(audio_data)} bytes")
-            print(f"   - Duration: {len(audio)}ms")
-            print(f"   - Expected format: 16kHz, mono, 16-bit PCM")
-            
-        except Exception as e:
-            print(f"⚠️ [Unisound] Audio conversion failed: {e}")
-            print(f"⚠️ [Unisound] Will try to use original audio")
-            import traceback
-            traceback.print_exc()
+        if not is_pcm:
+            # 音频格式转换：M4A/AAC -> WAV (16kHz 单声道)
+            try:
+                print(f"🔄 [Unisound] Converting audio format to WAV (16kHz mono)")
+                print(f"🔄 [Unisound] Original audio size: {len(audio_data)} bytes")
+                
+                # 尝试自动检测格式
+                fmt = None
+                if audio_data[:4] == b'RIFF':
+                    fmt = "wav"
+                elif audio_data[:3] == b'ID3' or audio_data[:2] == b'\xff\xfb':
+                    fmt = "mp3"
+                else:
+                    fmt = "m4a"
+                
+                audio = AudioSegment.from_file(io.BytesIO(audio_data), format=fmt)
+                audio = audio.set_frame_rate(16000).set_channels(1).set_sample_width(2)
+                
+                wav_buffer = io.BytesIO()
+                audio.export(wav_buffer, format="wav", parameters=["-acodec", "pcm_s16le"])
+                audio_data = wav_buffer.getvalue()
+                content_type = "audio/wav"
+                
+                print(f"✅ [Unisound] Converted to WAV: {len(audio_data)} bytes, {len(audio)}ms")
+                
+            except Exception as e:
+                print(f"⚠️ [Unisound] Audio conversion failed: {e}")
+                print(f"⚠️ [Unisound] Will try to use original audio")
+                import traceback
+                traceback.print_exc()
+        else:
+            print(f"✅ [Unisound] Using raw PCM data: {len(audio_data)} bytes, content_type={content_type}")
+        
+        # 根据 content_type 设置文件名和 MIME
+        if content_type == "audio/pcm":
+            voice_filename = "audio.pcm"
+        else:
+            voice_filename = "audio.wav"
         
         headers = {
             "appkey": self.appkey,
@@ -205,7 +264,7 @@ class UnisoundEvalClient:
         files = {
             "text": (None, text),
             "mode": (None, mode),
-            "voice": ("audio.wav", audio_data, "audio/wav")
+            "voice": (voice_filename, audio_data, content_type)
         }
         
         try:

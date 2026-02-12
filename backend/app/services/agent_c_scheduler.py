@@ -23,6 +23,10 @@ class OralSession:
     state: OralPracticeState
     language: Language = Language.ENGLISH
     
+    # 用户和课程信息
+    user_id: str = ""
+    course_id: int = 1  # 默认课程 ID
+    
     # 当前练习的参考文本
     reference_text: str = ""
     
@@ -45,7 +49,9 @@ class AgentCScheduler:
     def create_session(
         self,
         session_id: str,
-        language: Language = Language.ENGLISH
+        language: Language = Language.ENGLISH,
+        user_id: str = "",
+        course_id: int = 1
     ) -> OralSession:
         """
         创建口语陪练会话
@@ -53,6 +59,8 @@ class AgentCScheduler:
         Args:
             session_id: 会话 ID
             language: 评测语言
+            user_id: 用户 ID
+            course_id: 课程 ID
             
         Returns:
             OralSession: 会话对象
@@ -65,11 +73,13 @@ class AgentCScheduler:
         session = OralSession(
             session_id=session_id,
             state=state,
-            language=language
+            language=language,
+            user_id=user_id,
+            course_id=course_id
         )
         
         self._sessions[session_id] = session
-        print(f"🎤 [AgentC] Created oral practice session: {session_id}, language: {language.value}")
+        print(f"🎤 [AgentC] Created oral practice session: {session_id}, language: {language.value}, user: {user_id}, course: {course_id}")
         
         return session
     
@@ -234,7 +244,86 @@ class AgentCScheduler:
         if not session:
             return ""
         
-        return agent_c.build_system_prompt(session.state)
+        # 从数据库读取章节信息
+        chapter_info = self._get_chapter_info(session.user_id, session.course_id)
+        
+        return agent_c.build_system_prompt(session.state, chapter_info)
+    
+    def _get_chapter_info(self, user_id: str, course_id: int) -> dict:
+        """
+        从数据库读取用户当前学习的章节信息
+        
+        Args:
+            user_id: 用户 ID
+            course_id: 课程 ID
+            
+        Returns:
+            dict: 章节信息，包含 chapter_name 和 words 列表
+        """
+        try:
+            from app.database import SessionLocal
+            from app.model.oral_course import UserProgress, Chapter, Word
+            
+            db = SessionLocal()
+            try:
+                # 查找用户进度
+                progress = db.query(UserProgress).filter(
+                    UserProgress.user_id == user_id,
+                    UserProgress.course_id == course_id
+                ).first()
+                
+                if not progress or not progress.current_chapter_id:
+                    # 如果没有进度，返回第一章
+                    first_chapter = db.query(Chapter).filter(
+                        Chapter.course_id == course_id,
+                        Chapter.is_active == True
+                    ).order_by(Chapter.chapter_number).first()
+                    
+                    if not first_chapter:
+                        return {}
+                    
+                    chapter_id = first_chapter.id
+                else:
+                    chapter_id = progress.current_chapter_id
+                
+                # 查询章节信息
+                chapter = db.query(Chapter).filter(Chapter.id == chapter_id).first()
+                if not chapter:
+                    return {}
+                
+                # 查询章节的所有单词
+                words = db.query(Word).filter(
+                    Word.chapter_id == chapter_id
+                ).order_by(Word.word_number).all()
+                
+                # 构建返回数据
+                chapter_info = {
+                    "chapter_id": chapter.id,
+                    "chapter_name": chapter.name,
+                    "chapter_number": chapter.chapter_number,
+                    "words": []
+                }
+                
+                for word in words:
+                    chapter_info["words"].append({
+                        "id": word.id,
+                        "content": word.content,
+                        "translation": word.translation,
+                        "phonetic": word.phonetic,
+                        "example_sentence": word.example_sentence,
+                        "difficulty": word.difficulty
+                    })
+                
+                return chapter_info
+                
+            finally:
+                db.close()
+                
+        except Exception as e:
+            print(f"⚠️ 读取章节信息失败: {str(e)}")
+            import traceback
+            traceback.print_exc()
+            return {}
     
     def get_session_stats(self, session_id: str) -> Dict:
         """获取会话统计信息"""

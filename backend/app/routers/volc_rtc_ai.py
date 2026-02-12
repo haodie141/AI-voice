@@ -68,6 +68,15 @@ class VoiceSessionState:
     traditional_latency_recorded: bool = False # 是否已记录本轮传统模式延迟
     bridging_sent_for_utterance_at: float = 0.0
     guided_task_id: Optional[str] = None  # 引导式对话任务 ID
+    # --- 口语陪练模式字段 ---
+    teaching_words: List[Dict[str, str]] = field(default_factory=list)  # 当前教学单词列表
+    current_word_index: int = 0  # 当前教学进度索引
+    teaching_mode: str = ""  # 教学模式：new_words / review_words
+    words_confirmed: List[str] = field(default_factory=list)  # 用户实际跟读确认过的单词
+    eval_scores: Dict[str, float] = field(default_factory=dict)  # 每个单词的实际评测分数 {word: score}
+    last_taught_word: str = ""  # 上一个刚教过的单词（next_word 推进前记录，解决竞态）
+    evaluating_word: str = ""  # 当前正在评测的单词（供讯飞评测接口使用，不会被 Transcript 清除）
+    word_attempt_count: int = 0  # 当前单词的用户尝试次数（每次用户发言+1，next_word时重置）
 
 _active_sessions: Dict[str, VoiceSessionState] = {}
 
@@ -929,12 +938,15 @@ async def voicechat_callback(request: Request):
         
         matched_session = None
         if room_id:
+            latest_start = 0.0
             for sid, s in _active_sessions.items():
                 if s.room_id == room_id and (not app_id or s.app_id == app_id):
-                    matched_session = s
-                    task_id = sid
-                    print(f" [Function Calling] Matched session by RoomID: {room_id}, TaskID: {task_id}")
-                    break
+                    if s.start_time >= latest_start:
+                        latest_start = s.start_time
+                        matched_session = s
+                        task_id = sid
+            if matched_session:
+                print(f" [Function Calling] Matched session by RoomID: {room_id}, TaskID: {task_id}")
         
         if not matched_session:
             print(f" [Function Calling] No active session found for RoomID: {room_id}")
@@ -1333,14 +1345,20 @@ async def voicechat_callback(request: Request):
 
         content = data.get("text") or data.get("Text") or ""
         
-        # workflow 模式下，assistant 的内容由后端主动 TTS（_send_and_record）驱动。
+        # workflow/oral 模式下，assistant 的内容由后端主动 TTS（_send_and_record/_send_external_tts_text）驱动。
         # RTC 会再回调 ai_bot 的 Transcript；即便做相邻去重，也会因句子切分/时序不同而重复写入。
-        # 因此：workflow + ai_bot 转写一律不写入 transcripts，避免二次回复/历史污染。
-        if session.call_logic == "workflow" and role.lower() == "assistant" and user_id == session.agent_user_id:
+        # 因此：workflow/oral + ai_bot 转写一律不写入 transcripts，避免二次回复/历史污染。
+        if session.call_logic in ("workflow", "oral") and role.lower() == "assistant" and user_id == session.agent_user_id:
             now = time.time()
             session.last_user_active_time = now
             session.silence_count = 0
             session.next_prompt_time = max(session.next_prompt_time, now + 1)
+            
+            # 口语陪练模式：记录到 transcripts 用于 LLM Analysis
+            if session.call_logic == "oral":
+                session.transcripts.append({"role": role, "content": content})
+            
+            print(f" [Oral/Workflow] 跳过 RTC LLM 的 Transcript: '{content[:50]}...'")
             return {"ok": True}
 
         session.transcripts.append({"role": role, "content": content})
@@ -1367,20 +1385,46 @@ async def voicechat_callback(request: Request):
                     is_english = english_chars > 0 and (english_chars / max(total_chars, 1)) > 0.5
                     
                     if is_english:
-                        t_user_finish = time.time()
-                        print(f"📝 [Oral Practice] User said (English): {user_text}")
-                        print(f"⏱️ [Timing] T0 = User finished speaking at {t_user_finish:.3f}")
-                        # 触发 AgentC 评测（异步，不阻塞 RTC 回调）
-                        asyncio.create_task(
-                            _trigger_agent_c_evaluation(
-                                task_id=task_id,
-                                session=session,
-                                user_text=user_text,
-                                t_user_finish=t_user_finish
-                            )
-                        )
+                        print(f" [Oral Practice] User said (English): {user_text}")
                     else:
-                        print(f" [Oral Practice] User said (Chinese): {user_text} - Skip evaluation")
+                        print(f" [Oral Practice] User said (Chinese): {user_text}")
+                    
+                    # 口语陪练：实时标记用户跟读（在 Transcript 回调中标记，避免 next_word 竞态）
+                    # 判断条件：英文发言 或 纯数字发言（ASR 可能把 Eight→8）
+                    import re as _re
+                    is_digit_utterance = bool(_re.fullmatch(r'\d+\.?', user_text.strip()))
+                    if (is_english or is_digit_utterance) and session.teaching_words:
+                        # 优先确认 last_taught_word（解决竞态：next_word 推进 index 后 Transcript 才到达）
+                        confirm_word = ""
+                        if session.last_taught_word:
+                            if session.last_taught_word not in session.words_confirmed:
+                                confirm_word = session.last_taught_word
+                            # last_taught_word 已被确认过（next_word 兜底确认），跳过不要确认新单词
+                            session.last_taught_word = ""
+                        elif session.current_word_index < len(session.teaching_words):
+                            cw = session.teaching_words[session.current_word_index].get('content', '')
+                            if cw and cw not in session.words_confirmed:
+                                confirm_word = cw
+                        
+                        if confirm_word:
+                            session.words_confirmed.append(confirm_word)
+                            print(f"✅ [Oral Confirm] 用户跟读确认: '{user_text}' → 记录 '{confirm_word}'")
+                        else:
+                            print(f" [Oral Monitor] 用户说 '{user_text}'，无待确认单词")
+                    
+                    # 口语陪练：递增当前单词尝试次数，3次后自动跳到下一个
+                    if session.teaching_words and session.current_word_index < len(session.teaching_words):
+                        session.word_attempt_count += 1
+                        cur_word_content = session.teaching_words[session.current_word_index].get('content', '')
+                        print(f"📊 [Oral Attempt] '{cur_word_content}' 尝试第 {session.word_attempt_count}/3 次")
+                        
+                        if session.word_attempt_count >= 3:
+                            print(f"⚠️ [Oral Auto-Skip] '{cur_word_content}' 已尝试3次，自动跳到下一个")
+                            asyncio.create_task(
+                                _oral_auto_advance(session, cur_word_content)
+                            )
+                else:
+                    print(f" [Oral Practice] User said (Chinese): {user_text}")
             
             # === 双 Agent 模式：智能触发 AgentB 分析 ===
             elif session.call_logic == "dual_agent":
@@ -1535,6 +1579,140 @@ async def voicechat_callback(request: Request):
     return {"ok": True}
 
 
+async def _oral_auto_advance(session: VoiceSessionState, skipped_word: str):
+    """口语陪练：当前单词尝试3次后自动跳到下一个
+    
+    流程：等1秒 → 播放安慰语(打断LLM) → next_word → 更新Prompt → 教新词
+    """
+    import random
+    try:
+        # 0. 等待1秒，让 LLM 先开始响应，然后我们再打断它
+        await asyncio.sleep(1.0)
+        
+        # 再次检查：如果 LLM 已经调用了 next_word（attempt_count 被重置），就不需要自动跳过了
+        if session.word_attempt_count == 0:
+            print(f"ℹ️ [Auto-Skip] LLM 已自行推进，取消自动跳过")
+            return
+        
+        # 1. 调用 next_word 推进（先推进再播放，确保状态一致）
+        from app.routers.oral_function_calling import next_word as _next_word_fn
+        result = await _next_word_fn(user_id=session.target_user_id, task_id=session.task_id)
+        
+        # 2. 重置尝试计数
+        session.word_attempt_count = 0
+        
+        # 3. 播放安慰语（InterruptMode=1 强制打断 LLM 当前输出）
+        comfort_phrases = [
+            f"没关系，{skipped_word}我们下次再练！",
+            f"不着急，先跳过，下次再来！",
+            f"没事没事，我们先学下一个吧！",
+        ]
+        comfort = random.choice(comfort_phrases)
+        
+        body = {
+            "AppId": session.app_id,
+            "RoomId": session.room_id,
+            "TaskId": session.task_id,
+            "Command": "ExternalTextToSpeech",
+            "Message": comfort,
+            "InterruptMode": 1  # 强制打断 LLM 当前输出
+        }
+        await _call_rtc_openapi("UpdateVoiceChat", "2024-12-01", body)
+        print(f"🔊 [Auto-Skip] 播放安慰语(打断): {comfort}")
+        
+        if result.get("finished"):
+            await asyncio.sleep(2.0)
+            finish_body = {
+                "AppId": session.app_id,
+                "RoomId": session.room_id,
+                "TaskId": session.task_id,
+                "Command": "ExternalTextToSpeech",
+                "Message": "太厉害了！本章全部学完啦！",
+                "InterruptMode": 2
+            }
+            await _call_rtc_openapi("UpdateVoiceChat", "2024-12-01", finish_body)
+            print(f"🎉 [Auto-Skip] 本章学完")
+            return
+        
+        # 4. 更新 System Prompt（教下一个单词）
+        if session.teaching_words and session.current_word_index < len(session.teaching_words):
+            cur_word = session.teaching_words[session.current_word_index]
+            cur_translation = cur_word.get('translation', '')
+            idx = session.current_word_index + 1
+            total = len(session.teaching_words)
+            progress_hint = ""
+            if idx == total:
+                progress_hint = "，最后一个啦"
+            elif idx >= total - 1:
+                progress_hint = "，快学完啦"
+            
+            system_prompt = f"""你是英语启蒙老师 Mary，活泼热情，教 3-9 岁小朋友学英语。
+
+【当前】第{idx}/{total}个：{cur_word['content']}，意思是{cur_translation}{progress_hint}
+
+【核心规则】每次回复只说一句话，不超过25个字。用不同的方式教每个单词，不要千篇一律。
+
+【教学流程】
+1. 教单词：用生活场景引入，每次换不同方式
+2. 用户跟读（说了英文或任何话）：说"太棒了！"同时调用 next_word。必须同时做，不能只夸不调用。
+3. 用户没反应/说中文：鼓励跟读，"来，跟我说，{cur_word['content']}！"
+4. 用户说下一个/跳过/然后呢：调用 next_word
+
+【ASR容错-非常重要】语音识别经常把英文识别成中文谐音或不相关的词。只要用户在尝试跟读，不管识别成什么，都判为正确，夸奖并调用 next_word。
+
+【禁止】
+- 回复超过25字
+- 说"next_word""工具""调用"
+- 输出think标签、括号、引号
+- 一次教多个单词或编造单词"""
+            
+            try:
+                body = {
+                    "AppId": session.app_id,
+                    "RoomId": session.room_id,
+                    "TaskId": session.task_id,
+                    "Command": "UpdateParameters",
+                    "Parameters": {
+                        "Config": {
+                            "LLMConfig": {
+                                "SystemMessages": [system_prompt]
+                            }
+                        }
+                    }
+                }
+                await _call_rtc_openapi("UpdateVoiceChat", "2024-12-01", body)
+                print(f"✅ [Auto-Skip] System Prompt 已更新到第 {idx} 个: {cur_word['content']}")
+            except Exception as e:
+                print(f"❌ [Auto-Skip] System Prompt 更新失败: {e}")
+        
+        # 5. 播放下一个单词的引导语（排队在安慰语之后）
+        next_word_data = result.get("word", {})
+        next_content = next_word_data.get("content", "")
+        next_translation = next_word_data.get("translation", "")
+        if next_content:
+            teach_phrases = [
+                f"下一个！{next_content}，{next_translation}，跟我念！",
+                f"接下来学{next_content}，就是{next_translation}，跟我念！",
+                f"新单词来啦！{next_content}，{next_translation}，跟我念！",
+            ]
+            teach_msg = random.choice(teach_phrases)
+            teach_body = {
+                "AppId": session.app_id,
+                "RoomId": session.room_id,
+                "TaskId": session.task_id,
+                "Command": "ExternalTextToSpeech",
+                "Message": teach_msg,
+                "InterruptMode": 2  # 排队播放（在安慰语之后）
+            }
+            await _call_rtc_openapi("UpdateVoiceChat", "2024-12-01", teach_body)
+            print(f"🔊 [Auto-Skip] 教新词: {teach_msg}")
+        
+    except Exception as e:
+        print(f"❌ [Auto-Skip Error] {e}")
+        import traceback
+        traceback.print_exc()
+
+
 async def _summarize_and_write_memory(task_id: str):
     """通话结束后，整理摘要并写入 Viking 记忆库和本地数据库"""
     if task_id not in _active_sessions:
@@ -1562,47 +1740,106 @@ async def _summarize_and_write_memory(task_id: str):
             print(f"❌ 生成的摘要过短或为空: '{summary}'，不写入记忆。")
             return
 
-        # 2.5. 保存到本地数据库（口语陪练模式）
+        # 2.5. 口语陪练模式：用 LLM Analysis 提取练习单词+评分，保存到 PracticeRecord，跳过 Viking
         if session.call_logic == "oral":
             try:
                 from app.database import SessionLocal
                 from app.model.oral_course import PracticeRecord
                 from datetime import datetime
+                import json as _json
+                
+                # 从 session.words_confirmed 获取用户实际跟读过的单词（比 index 推断更准确）
+                words_practiced = []
+                words_correct = []
+                words_wrong = []
+                eval_scores = getattr(session, 'eval_scores', {})
+                
+                if session.words_confirmed:
+                    words_practiced = list(session.words_confirmed)
+                    # 根据实际评测分数区分正确/错误（>=60分为正确）
+                    for w in words_practiced:
+                        score = eval_scores.get(w, None)
+                        if score is not None and score < 60:
+                            words_wrong.append(w)
+                        else:
+                            words_correct.append(w)
+                    print(f"📝 [Oral Summary] 使用 words_confirmed: {words_practiced}, eval_scores: {eval_scores}")
+                
+                # 如果 teaching_words 为空，尝试从对话记录中用 LLM 提取
+                if not words_practiced:
+                    try:
+                        from app.services.chat_service import chat_service
+                        extract_prompt = f"""从以下英语口语陪练对话中，提取用户实际跟读过的英文单词/短语。
+只返回 JSON 数组格式，如: ["Hello", "How are you"]
+如果没有找到任何英文单词，返回空数组 []
+
+对话记录：
+{chat_history}"""
+                        extract_result = await chat_service.generate_summary_text(extract_prompt)
+                        # 尝试解析 JSON
+                        extract_result = extract_result.strip()
+                        if extract_result.startswith("["):
+                            words_practiced = _json.loads(extract_result)
+                            words_correct = words_practiced.copy()
+                            print(f"📝 [LLM Analysis] 从对话中提取了 {len(words_practiced)} 个单词: {words_practiced}")
+                    except Exception as llm_err:
+                        print(f"⚠️ [LLM Analysis] 提取单词失败: {llm_err}")
+                
+                total_words = len(words_practiced)
+                correct_count = len(words_correct)
+                wrong_count = len(words_wrong)
+                # 使用实际评测分数计算平均分（有评测分数用评测分数，没有的默认80分）
+                if eval_scores and words_practiced:
+                    score_list = [eval_scores.get(w, 80.0) for w in words_practiced]
+                    average_score = sum(score_list) / len(score_list)
+                else:
+                    average_score = 100.0 if total_words > 0 and wrong_count == 0 else (correct_count / max(total_words, 1)) * 100
+                print(f"📊 [Oral Summary] 练习={words_practiced}, 正确={words_correct}, 错误={words_wrong}, 平均分={average_score:.1f}, eval_scores={eval_scores}")
                 
                 db = SessionLocal()
                 try:
-                    # 查找或创建练习记录
                     record = db.query(PracticeRecord).filter(
                         PracticeRecord.task_id == task_id
                     ).first()
                     
                     if record:
-                        # 更新现有记录
                         record.end_time = datetime.utcnow()
                         record.duration = int((record.end_time - record.start_time).total_seconds())
                         record.summary = summary
+                        record.words_practiced = words_practiced
+                        record.words_correct = words_correct
+                        record.words_wrong = words_wrong
+                        record.total_words = total_words
+                        record.correct_count = correct_count
+                        record.wrong_count = wrong_count
+                        record.average_score = average_score
                         
-                        # 保存对话记录
-                        conversation_log = []
-                        for entry in session.transcripts:
-                            conversation_log.append({
-                                "role": entry["role"].lower(),
-                                "content": entry["content"],
-                                "timestamp": datetime.utcnow().isoformat()
-                            })
+                        conversation_log = [{
+                            "role": entry["role"].lower(),
+                            "content": entry["content"],
+                            "timestamp": datetime.utcnow().isoformat()
+                        } for entry in session.transcripts]
                         record.conversation_log = conversation_log
+                        record.course_id = 1
                         
                         db.commit()
-                        print(f"✅ 口语陪练记录已保存到数据库: TaskID={task_id}, 时长={record.duration}秒")
+                        print(f"✅ 口语陪练记录已保存: TaskID={task_id}, 时长={record.duration}秒, 单词数={len(words_practiced)}")
                     else:
-                        # 创建新记录（如果之前没有创建）
                         record = PracticeRecord(
                             user_id=session.target_user_id,
                             task_id=task_id,
+                            course_id=1,
                             start_time=datetime.utcnow(),
                             end_time=datetime.utcnow(),
                             duration=0,
                             summary=summary,
+                            words_practiced=words_practiced,
+                            words_correct=words_correct,
+                            words_wrong=words_wrong,
+                            total_words=total_words,
+                            correct_count=correct_count,
+                            wrong_count=wrong_count,
+                            average_score=average_score,
                             conversation_log=[{
                                 "role": entry["role"].lower(),
                                 "content": entry["content"],
@@ -1611,17 +1848,21 @@ async def _summarize_and_write_memory(task_id: str):
                         )
                         db.add(record)
                         db.commit()
-                        print(f"✅ 新建口语陪练记录并保存: TaskID={task_id}")
+                        print(f"✅ 新建口语陪练记录: TaskID={task_id}, 单词数={len(words_practiced)}")
                         
                 finally:
                     db.close()
                     
             except Exception as e:
-                print(f"⚠️ 保存口语陪练记录到数据库失败: {str(e)}")
+                print(f"⚠️ 保存口语陪练记录失败: {str(e)}")
                 import traceback
                 traceback.print_exc()
+            
+            # oral 模式不写入 Viking 记忆库，直接返回
+            print(f"✅ [Oral] 会话结束，已保存到本地数据库，跳过 Viking 记忆库")
+            return
 
-        # 3. 写入 Viking 记忆库 (使用官方 AddSession 接口)
+        # 3. 写入 Viking 记忆库 (使用官方 AddSession 接口) — 仅非 oral 模式
         print(f"✍️ 正在将对话写入 Viking AddSession: {len(session.transcripts)} 轮对话...")
         try:
             from app.routers.viking_session import add_session_to_viking
@@ -2310,7 +2551,7 @@ async def start_voice_chat(req: StartVoiceChatRequest) -> StartVoiceChatResponse
             session_id=task_id,
             language=oral_language
         )
-        print(f"🎤 [Oral Practice] Session created: {task_id} (language: {oral_language})")
+        print(f" [Oral Practice] Session created: {task_id} (language: {oral_language})")
         
         asr_appid = req.asr_provider_app_id or settings.VOLC_VOICE_TRADITIONAL_TTS_APP_ID or settings.VOLC_S2S_APP_ID
         
@@ -2323,9 +2564,17 @@ async def start_voice_chat(req: StartVoiceChatRequest) -> StartVoiceChatResponse
                 "AccessToken": settings.VOLC_S2S_TOKEN,
                 "ApiResourceId": "volc.bigasr.sauc.duration",
             },
+            "InterruptConfig": {
+                "InterruptSpeechDuration": 300,  # 用户需持续说话300ms才触发打断
+            },
             "VADConfig": {
                 "AIVAD": True,
-                "SilenceTime": 800,  # 口语陪练场景，稍短的静音判停
+                "SilenceTime": 1000,  # 口语陪练场景，给用户更多时间思考发音
+            },
+            "FarfieldConfig": {
+                "Enable": True,
+                "Level": "Medium",  # 远场人声抑制，过滤扬声器回声
+                "FixedSource": False,  # 手机扬声器模式，音源位置不固定
             },
         }
         
@@ -2335,6 +2584,8 @@ async def start_voice_chat(req: StartVoiceChatRequest) -> StartVoiceChatResponse
             base_prompt=""
         )
         
+        from app.routers.oral_function_calling import ORAL_TOOLS
+        
         cfg["LLMConfig"] = {
             "Mode": "ArkV3",
             "EndPointId": settings.VOLC_VOICE_TRADITIONAL_LLM_ENDPOINT_ID,
@@ -2342,7 +2593,7 @@ async def start_voice_chat(req: StartVoiceChatRequest) -> StartVoiceChatResponse
             "VisionConfig": {"Enable": False},
             "ThinkingType": "disabled",
             "Prefill": True,
-            "Tools": []
+            "Tools": ORAL_TOOLS
         }
         
         # TTS 配置（口语陪练使用清晰的发音）
@@ -2362,7 +2613,15 @@ async def start_voice_chat(req: StartVoiceChatRequest) -> StartVoiceChatResponse
         }
         cfg["InterruptMode"] = 0
         
-        print(f"✅ [Oral Practice] RTC configured for {oral_language} speaking practice")
+        # 配置 Function Calling 回调（让 LLM 的工具调用结果回传到后端）
+        if settings.VOLC_VOICECHAT_SERVER_MESSAGE_URL:
+            cfg["FunctionCallingConfig"] = {
+                "ServerMessageUrl": settings.VOLC_VOICECHAT_SERVER_MESSAGE_URL,
+                "ServerMessageSignature": settings.VOLC_VOICECHAT_SERVER_MESSAGE_SIGNATURE or "Alvoicertc2026"
+            }
+            print(f" [Oral Practice] Function Calling callback configured")
+        
+        print(f" [Oral Practice] RTC configured with {len(ORAL_TOOLS)} tools")
     
     elif call_logic == "traditional" or (req.use_traditional_voice and call_logic not in ("dual_agent", "workflow", "retrieval_fc", "oral")):
         if not settings.VOLC_VOICE_TRADITIONAL_TTS_APP_ID:
@@ -2410,9 +2669,8 @@ async def start_voice_chat(req: StartVoiceChatRequest) -> StartVoiceChatResponse
                 "ResourceId": "seed-tts-2.0",
             },
         }
-        
-        # 4. 中断模式 (0 代表默认模式)
         cfg["InterruptMode"] = 0
+        
     else:
         if req.enable_s2s and settings.VOLC_S2S_APP_ID and settings.VOLC_S2S_TOKEN:
             # 获取 Function Calling 工具定义
@@ -2421,6 +2679,40 @@ async def start_voice_chat(req: StartVoiceChatRequest) -> StartVoiceChatResponse
             tools_list = tools_def.get("tools", [])
 
             output_mode = req.s2s_output_mode if req.s2s_output_mode is not None else settings.VOLC_S2S_OUTPUT_MODE
+            s2s_oral_prompt = """你是英语启蒙老师 Mary，活泼热情，专门教 3-9 岁小朋友学英语。你的任务是按顺序教以下20个单词，每次只教一个，教完一个再教下一个。
+【单词列表】（按顺序教，一次一个）
+1. Red - 红色（场景：苹果、草莓）
+2. Blue - 蓝色（场景：大海、天空）
+3. Green - 绿色（场景：树叶、青蛙）
+4. Yellow - 黄色（场景：香蕉、太阳）
+5. White - 白色（场景：雪花、牛奶）
+6. Black - 黑色（场景：熊猫、夜晚）
+7. Cat - 猫（场景：家里的小猫咪）
+8. Dog - 狗（场景：公园里的小狗）
+9. Fish - 鱼（场景：水里游的小鱼）
+10. Bird - 鸟（场景：天上飞的小鸟）
+11. Apple - 苹果（场景：水果篮）
+12. Banana - 香蕉（场景：猴子爱吃的）
+13. Milk - 牛奶（场景：早餐喝的）
+14. Water - 水（场景：口渴了要喝的）
+15. One - 一（场景：伸出一根手指）
+16. Two - 二（场景：两只眼睛）
+17. Three - 三（场景：三角形）
+18. Hello - 你好（场景：跟朋友打招呼）
+19. Bye - 再见（场景：放学回家说的）
+20. Star - 星星（场景：晚上天空闪闪的）
+【教学规则】
+- 用户说"开始"或"学习" → 从第1个单词Red开始教
+- 教每个单词时，先用生活场景引入，再说中文意思，最后让跟读英文
+- 示例格式："苹果是什么颜色？是红色，跟我念Red！红色"
+- 用户跟读后（不管发音是否标准），立刻夸奖并教下一个单词
+- 用户说"跳过/下一个/然后呢" → 直接教下一个
+- 全部教完 → "太棒了！20个单词都学完啦，你是英语小达人！"
+- 用户闲聊/问无关问题 → 简短回答后引导继续学习
+【ASR容错】语音识别经常把英文识别成中文谐音。只要用户在尝试跟读，不管识别成什么，都判为正确并继续。
+【核心规则】每次回复只说一句话，不超过25个字。用不同的方式引入每个单词，不要千篇一律。
+【禁止】回复超过25字、一次教多个单词、输出括号引号标签"""
+
             s2s_params = {
                 "app": {
                     "appid": settings.VOLC_S2S_APP_ID,
@@ -2428,12 +2720,19 @@ async def start_voice_chat(req: StartVoiceChatRequest) -> StartVoiceChatResponse
                 },
                 "asr": {"extra": {"end_smooth_window_ms": 900}},
                 "tts": {"speaker": "zh_female_vv_jupiter_bigtts"},
+                "dialog": {
+                    "bot_name": "Mary老师",
+                    "system_role": s2s_oral_prompt,
+                    "speaking_style": "语气活泼可爱，像幼儿园老师一样温暖有耐心，适当用语气词如哇、呀、嘿",
+                },
             }
 
-            # 注入工具定义
+            print(f" [S2S Config] Injected oral teaching prompt into S2S dialog config")
+
+            # 注入工具定义（纯端到端测试时可选）
             if tools_list:
                 s2s_params["tools"] = tools_list
-                print(f"🔧 [S2S Config] Injected {len(tools_list)} tools into S2S configuration")
+                print(f" [S2S Config] Injected {len(tools_list)} tools into S2S configuration")
 
             cfg["S2SConfig"] = {
                 "Provider": "volcano",

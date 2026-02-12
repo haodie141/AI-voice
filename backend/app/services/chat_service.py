@@ -1394,21 +1394,28 @@ AI回复：{ai_response}
         """纯文本摘要生成（用于通话记录等非会话存储场景）"""
         if not text or len(text) < 10:
             return ""
-            
-        try:
-            completion = await self.client.chat.completions.create(
-                model=self.model,
-                messages=[
-                    {"role": "system", "content": "你是一个专业的对话摘要助手。请将以下对话提取为一段简短、客观的记忆摘要（50-200字），重点记录用户的核心需求、情绪状态和关键事实。"},
-                    {"role": "user", "content": f"请为以下对话生成记忆摘要：\n\n{text}"}
-                ],
-                temperature=0.3,
-                max_tokens=500
-            )
-            return completion.choices[0].message.content.strip()
-        except Exception as e:
-            logger.error(f"Generate summary text failed: {e}")
-            return ""
+        
+        import asyncio
+        max_retries = 3
+        for attempt in range(max_retries):
+            try:
+                completion = await self.client.chat.completions.create(
+                    model=self.model,
+                    messages=[
+                        {"role": "system", "content": "你是一个专业的对话摘要助手。请将以下对话提取为一段简短、客观的记忆摘要（50-200字），重点记录用户的核心需求、情绪状态和关键事实。"},
+                        {"role": "user", "content": f"请为以下对话生成记忆摘要：\n\n{text}"}
+                    ],
+                    temperature=0.3,
+                    max_tokens=500
+                )
+                return completion.choices[0].message.content.strip()
+            except Exception as e:
+                logger.error(f"Generate summary text failed (attempt {attempt + 1}/{max_retries}): {e}")
+                if attempt < max_retries - 1:
+                    await asyncio.sleep(2)  # 等待2秒后重试
+                else:
+                    return ""
+        return ""
 
     async def generate_summary(self, db: AsyncSession, session_id: str) -> Optional[Summary]:
         """生成会话摘要并保存"""
